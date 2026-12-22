@@ -50,7 +50,13 @@
           <div id="tabs"></div>
           <button class="icon" id="add" title="新建查询" data-icon="Plus"></button>
         </div>
-        <div id="toolbar">
+        <div id="empty-workspace" class="grow" hidden>
+          <span data-icon="FileCode2" aria-hidden="true"></span>
+          <h2>没有打开的查询</h2>
+          <p>在数据库导航中选择对象预览数据，或打开收藏的查询。</p>
+          <button id="empty-new" class="primary" data-icon="Plus">新建查询</button>
+        </div>
+        <div id="toolbar" hidden>
           <button
             id="run"
             class="primary"
@@ -93,7 +99,7 @@
           <i class="divider"></i>
           <button class="icon" data-icon="Maximize" id="editor-max" title="切换编辑器全屏"></button>
         </div>
-        <div id="panes">
+        <div id="panes" hidden>
           <div id="editor"></div>
           <div id="resize" class="splitter" role="separator" aria-label="调整编辑区高度"></div>
           <section id="results">
@@ -120,8 +126,10 @@
     <footer>
       <span id="status"></span><i class="divider"></i><span id="driver"></span>
       <div class="grow"></div>
-      <span id="position"></span><i class="divider"></i>UTF-8<i class="divider"></i
-      ><span id="language">SQL</span>
+      <div id="editor-status" hidden>
+        <span id="position"></span><i class="divider"></i>UTF-8<i class="divider"></i>
+        <span id="language">SQL</span>
+      </div>
     </footer>
     <dialog id="modal"></dialog>
     <div id="menu" hidden></div>

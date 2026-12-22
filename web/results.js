@@ -15,6 +15,14 @@ const pager = $('pager');
 
 export function showResults(current) {
   tab = current;
+  if (!tab) {
+    rows = [];
+    grid.replaceChildren();
+    pager.replaceChildren();
+    $('filter').value = '';
+    $('menu').hidden = true;
+    return;
+  }
   const { result, error, loading, log, search } = tab;
   $('filter').value = search;
   $('log-tab').classList.toggle('active', log);

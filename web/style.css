@@ -498,6 +498,37 @@ input::placeholder {
 .tab .icon svg {
   width: 14px;
 }
+#empty-workspace {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  padding: 24px;
+  overflow: auto;
+}
+#empty-workspace > span {
+  border-radius: 14px;
+  padding: 14px;
+  background: var(--active);
+  color: var(--accent);
+}
+#empty-workspace > span svg {
+  width: 32px;
+  height: 32px;
+  stroke-width: 1.5;
+}
+#empty-workspace h2 {
+  margin: 16px 0 6px;
+  font-size: 17px;
+}
+#empty-workspace p {
+  margin: 0 0 20px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+#empty-new {
+  height: 34px;
+}
 #toolbar {
   height: 49px;
   padding: 0 14px;
@@ -829,6 +860,11 @@ footer {
 }
 footer .divider {
   height: 12px;
+}
+#editor-status {
+  display: flex;
+  align-items: center;
+  gap: inherit;
 }
 footer .dot {
   width: 7px;

@@ -25,7 +25,7 @@ export const driver = (name) => connections.find((c) => c.name === name)?.driver
 export const profile = (name) => drivers.get(driver(name));
 export const objects = (name) => cache.get(name) || [];
 export const loadError = (name) => errors.get(name);
-export const firstDb = () => connections[0]?.name;
+export const currentDb = () => (driver(activeDb) ? activeDb : connections[0]?.name);
 export function setup(actions) {
   callbacks = actions;
 }
@@ -55,6 +55,11 @@ export function selectDb(name, object) {
   expanded.add(name);
   expanded.add(name + '/' + objectKind(profile(name)?.dialect));
   if (driver(name)) load(name);
+  render();
+}
+
+export function clearSelection() {
+  selected = undefined;
   render();
 }
 
@@ -94,7 +99,7 @@ export async function load(name, force = false) {
     if (pending.get(name) === request) {
       pending.delete(name);
       render();
-      if (name === activeDb) callbacks.metadata(errors.get(name));
+      if (name === activeDb) callbacks.metadata();
     }
   }
 }

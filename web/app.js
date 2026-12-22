@@ -1,5 +1,5 @@
 import { $, icon, esc, read, store, toast, dialog, form, api } from './ui.js';
-import { editor, selection, openDocument, configure, formatDocument } from './editor.js';
+import { editor, selection, openDocument, clearDocument, configure, formatDocument } from './editor.js';
 import { showResults, onEdit } from './results.js';
 import { isCommand } from './dialects.js';
 import { Transaction } from './transactions.js';
@@ -78,12 +78,15 @@ function renderTabs() {
   $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-function metadata(error = nav.loadError(active.name)) {
-  const driver = nav.driver(active.name);
+function metadata() {
+  const name = active?.name ?? nav.currentDb();
+  const driver = nav.driver(name);
+  const error = nav.loadError(name);
   const status = !driver ? '未连接' : error ? '元数据加载失败' : '已连接';
   $('status').innerHTML =
-    `<span class="dot${error || !driver ? ' offline' : ''}"></span>${status} · ${esc(active.name)}`;
+    `<span class="dot${error || !driver ? ' offline' : ''}"></span>${status} · ${esc(name ?? '')}`;
   $('driver').textContent = driver || '';
+  if (!active) return;
   const dialect = nav.profile(active.name)?.dialect;
   $('language').textContent = isCommand(dialect) ? 'JSON' : 'SQL';
   configure(dialect, nav.objects(active.name));
@@ -95,6 +98,7 @@ function busy(tab) {
 }
 
 function syncToolbar() {
+  if (!active) return;
   const tx = active.tx;
   const profile = nav.profile(active.name);
   $('run').disabled = busy(active) || !profile || !tx.canRun;
@@ -164,6 +168,16 @@ function activate(tab) {
   setMax(null);
   if (active) active.state = editor.state;
   active = tab;
+  renderTabs();
+  $('empty-workspace').hidden = !!tab;
+  $('toolbar').hidden = panes.hidden = $('editor-status').hidden = !tab;
+  if (!tab) {
+    clearDocument();
+    showResults(null);
+    nav.clearSelection();
+    metadata();
+    return;
+  }
   openDocument(tab, () => {
     if (!tab.dirty) {
       tab.dirty = true;
@@ -171,7 +185,6 @@ function activate(tab) {
     }
     syncToolbar();
   });
-  renderTabs();
   nav.selectDb(tab.name, tab.object);
   metadata();
   showResults(tab);
@@ -210,10 +223,11 @@ function open(name, title, sql = '', preview) {
   if (preview !== undefined) run(sql);
   else editor.focus();
 }
-function newTab() {
-  open(nav.driver(active?.name) ? active.name : nav.firstDb(), '查询 ' + ++counter);
+function newTab(name = nav.currentDb()) {
+  if (!name) return toast('请先连接数据库');
+  open(name, '查询 ' + ++counter);
 }
-$('new').onclick = $('add').onclick = newTab;
+$('new').onclick = $('add').onclick = $('empty-new').onclick = () => newTab();
 $('tabs').onclick = (e) => {
   const btn = e.target.closest('button');
   if (!btn) return;
@@ -224,8 +238,7 @@ $('tabs').onclick = (e) => {
   if (tab.tx.unresolved) return toast('请先提交或回滚该标签页的事务');
   const close = () => {
     tabs.splice(index, 1);
-    if (!tabs.length) newTab();
-    else if (active === tab) activate(tabs[Math.min(index, tabs.length - 1)]);
+    if (active === tab) activate(tabs[index] ?? tabs[index - 1]);
     else renderTabs();
   };
   if (tab.dirty) form('关闭查询', '<p>将丢弃该标签页中未收藏的更改。</p>', close, '关闭');
@@ -233,6 +246,7 @@ $('tabs').onclick = (e) => {
 };
 
 function changeDb(name) {
+  if (!active) return newTab(name);
   if (busy(active)) return toast('请等待操作完成');
   if (active.tx.unresolved) return toast('请先提交或回滚当前事务');
   if (name !== active.name) {
@@ -257,9 +271,10 @@ nav.setup({
     return !tabs.some((tab) => tab.name === name && (busy(tab) || tab.tx.unresolved));
   },
   disconnected(name) {
-    if (active.name === name) metadata();
+    if (!active || active.name === name) metadata();
   },
   insert(name, value) {
+    if (!active) newTab(name);
     if (name !== active.name) return toast('请先切换至该数据库');
     editor.dispatch(editor.state.replaceSelection(value));
     editor.focus();

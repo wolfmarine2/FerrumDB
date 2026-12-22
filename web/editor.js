@@ -41,6 +41,11 @@ export function openDocument(tab, changed) {
   position(editor.state);
 }
 
+export function clearDocument() {
+  editor.setState(EditorState.create());
+  $('position').textContent = '';
+}
+
 export function configure(name, objects) {
   const schema = Object.fromEntries(
     objects.filter((t) => t.columns.length).map((t) => [t.name, t.columns.map((c) => c.name)]),
