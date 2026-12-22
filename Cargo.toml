@@ -1,0 +1,34 @@
+[package]
+name = "ferrumdb"
+version = "0.1.1"
+edition = "2024"
+rust-version = "1.90"
+description = "A local-first database workbench for SQL, Redis and MongoDB"
+repository = "https://github.com/wolfmarine2/FerrumDB"
+
+[dependencies]
+axum = "0.8"
+dameng = "0.1.0"
+dameng-types = "0.1.0"
+futures-util = "0.3"
+mongodb = "3.4"
+mysql = { version = "26", default-features = false, features = ["minimal-rust", "native-tls"] }
+native-tls = "0.2"
+oracle = "0.6"
+postgres-native-tls = "0.5"
+redis = { version = "0.32", features = ["tls-native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sqlparser = { version = "0.59", default-features = false, features = ["std"] }
+tempfile = "3"
+tiberius = { version = "0.12", default-features = false, features = ["native-tls", "tds73", "chrono"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "sync"] }
+tokio-postgres = "0.7"
+tokio-util = { version = "0.7", features = ["compat"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }

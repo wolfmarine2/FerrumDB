@@ -1,0 +1,26 @@
+{
+  "name": "ferrumdb-web",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "esbuild app.js --bundle --minify --outfile=dist/app.js --legal-comments=inline",
+    "watch": "npm run build -- --watch",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.0",
+    "@lezer/highlight": "^1.2.1",
+    "codemirror": "^6.0.2",
+    "jsonc-parser": "^3.3.1",
+    "lucide": "^0.545.0",
+    "sql-formatter": "^15.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.10"
+  }
+}

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FerrumDB · 数据库工作台</title>
+    <link rel="icon" href="/logo.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="/logo.svg" alt="" />FerrumDB</div>
+      <i class="divider"></i>
+      <button id="connect" data-icon="Unplug" title="新建连接"><span>新建连接</span></button>
+      <button id="new" data-icon="FilePlus2" title="新建查询"><span>新建查询</span></button>
+      <button id="history" data-icon="History" title="查询历史"><span>查询历史</span></button>
+      <div class="grow"></div>
+      <button id="theme" class="icon" title="切换深浅主题" data-icon="Moon"></button>
+      <button id="help" class="icon" title="使用帮助" data-icon="CircleHelp"></button>
+      <i class="divider"></i>
+      <button id="settings" data-icon="Settings2" title="偏好设置"><span>设置</span></button>
+    </header>
+    <main>
+      <aside>
+        <div class="panel-title">
+          <strong>数据库导航</strong>
+          <div class="grow"></div>
+          <button class="icon" id="refresh" data-icon="RefreshCw" title="刷新连接和对象"></button>
+          <button class="icon" id="collapse" data-icon="ChevronsDownUp" title="全部折叠"></button>
+          <button class="icon" id="hide-nav" data-icon="PanelLeftClose" title="隐藏导航"></button>
+        </div>
+        <label class="search object-search" data-icon="Search">
+          <input type="search" id="search" placeholder="搜索数据库对象" aria-label="搜索数据库对象" />
+        </label>
+        <div id="tree" class="grow"></div>
+        <section id="saved">
+          <button id="toggle-saved" data-icon="Star">
+            <strong>收藏查询</strong><span id="saved-count"></span>
+            <div class="grow"></div>
+            <span data-icon="ChevronDown"></span>
+          </button>
+          <div id="saved-list"></div>
+        </section>
+      </aside>
+      <div id="nav-resize" class="splitter" role="separator" aria-label="调整导航宽度"></div>
+      <section id="workspace">
+        <div class="tabbar">
+          <button id="show-nav" class="icon" data-icon="PanelLeftOpen" title="打开导航"></button>
+          <div id="tabs"></div>
+          <button class="icon" id="add" title="新建查询" data-icon="Plus"></button>
+        </div>
+        <div id="toolbar">
+          <button
+            id="run"
+            class="primary"
+            title="运行选中内容或全文 (Ctrl / ⌘ + Enter)"
+            data-icon="Play"
+          >
+            运行
+          </button>
+          <i class="divider"></i>
+          <label class="combo db" data-icon="Database">
+            <select id="db" aria-label="当前数据库"></select
+            ><span data-icon="ChevronDown"></span>
+          </label>
+          <i class="divider"></i>
+          <button id="format" data-icon="ListIndentIncrease" title="格式化查询 (Alt + Shift + F)">
+            <span>格式化</span>
+          </button>
+          <button id="save" data-icon="Star" title="收藏查询 (Ctrl / ⌘ + S)"><span>收藏</span></button>
+          <div id="tx-tools" hidden>
+            <i class="divider"></i>
+            <span id="tx-status" role="status" hidden></span>
+            <button id="tx-begin" data-icon="GitBranchPlus" title="开始事务（仅当前标签页）">
+              <span>开始事务</span>
+            </button>
+            <button id="tx-commit" data-icon="GitCommitHorizontal" title="提交事务">
+              <span>提交</span>
+            </button>
+            <button id="tx-rollback" data-icon="Undo2" title="回滚事务"><span>回滚</span></button>
+            <button id="tx-auto" title="返回自动提交模式">自动提交</button>
+          </div>
+          <div class="grow"></div>
+          <label class="combo"
+            ><select aria-label="最大返回行数" id="limit">
+              <option value="100">100 行</option>
+              <option value="500" selected>500 行</option>
+              <option value="1000">1000 行</option>
+              <option value="5000">5000 行</option></select
+            ><span data-icon="ChevronDown"></span
+          ></label>
+          <i class="divider"></i>
+          <button class="icon" data-icon="Maximize" id="editor-max" title="切换编辑器全屏"></button>
+        </div>
+        <div id="panes">
+          <div id="editor"></div>
+          <div id="resize" class="splitter" role="separator" aria-label="调整编辑区高度"></div>
+          <section id="results">
+            <div class="result-bar">
+              <button id="grid-tab" data-icon="Table2" class="active">查询结果</button>
+              <button id="log-tab" data-icon="SquareTerminal">消息</button>
+              <div class="grow"></div>
+              <label class="search" data-icon="Search"
+                ><input type="search" id="filter" aria-label="筛选结果" placeholder="筛选结果"
+              /></label>
+              <button id="copy" class="icon" data-icon="Copy" title="复制筛选结果（含列名）"></button>
+              <button id="export" data-icon="Download" title="导出筛选结果">
+                <span>导出</span><span data-icon="ChevronDown"></span>
+              </button>
+              <i class="divider"></i>
+              <button class="icon" data-icon="Maximize" id="result-max" title="切换结果全屏"></button>
+            </div>
+            <div id="grid" class="grow"></div>
+            <div id="pager"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span id="status"></span><i class="divider"></i><span id="driver"></span>
+      <div class="grow"></div>
+      <span id="position"></span><i class="divider"></i>UTF-8<i class="divider"></i
+      ><span id="language">SQL</span>
+    </footer>
+    <dialog id="modal"></dialog>
+    <div id="menu" hidden></div>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>
