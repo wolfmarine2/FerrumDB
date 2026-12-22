@@ -1,6 +1,7 @@
 """Optional browser smoke test. Run from the repository root after cargo build."""
 import csv
 import os
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -56,10 +57,50 @@ def check_last_tab(page):
     expect(tabs).to_have_count(0)
 
 
+def check_member_access(page):
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.click("#admin")
+    page.click("#admin-groups")
+    page.click("#admin-create")
+    page.fill("#admin-form [name=name]", "分析组")
+    page.check('#admin-form [name=connections][value="sample.db"]')
+    page.click('#admin-form [type="submit"]')
+    expect(page.locator(".admin-row")).to_contain_text("分析组")
+
+    password = secrets.token_urlsafe(20)
+    page.click("#admin-users")
+    page.click("#admin-create")
+    page.fill("#admin-form [name=username]", "alice")
+    page.fill("#admin-form [name=password]", password)
+    page.check("#admin-form [name=groups]")
+    page.click('#admin-form [type="submit"]')
+    member = page.locator(".admin-row").filter(has_text="alice")
+    expect(member).to_contain_text("sample.db")
+    page.click("#modal [data-dismiss]")
+    page.click("#logout")
+
+    page.fill("#auth-form [name=username]", "alice")
+    page.fill("#auth-form [name=password]", password)
+    page.click('#auth-form [type="submit"]')
+    expect(page.locator("#db")).to_have_value("sample.db")
+    expect(page.locator("#db option")).to_have_count(1)
+    expect(page.locator("#tree .db-name")).to_have_count(1)
+    expect(page.locator("#tree")).not_to_contain_text("store_demo.db")
+    expect(page.locator("#admin")).not_to_be_visible()
+    expect(page.locator("#connect")).not_to_be_visible()
+    expect(page.locator("#saved-list")).not_to_contain_text("我的收藏")
+    page.click('#tree [title="test"]')
+    expect(page.locator("#grid")).to_contain_text("saved")
+
+
 def check(page, folder, url):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(url)
+    password = secrets.token_urlsafe(20)
+    page.fill("#auth-form [name=password]", password)
+    page.fill("#auth-form [name=confirm]", password)
+    page.click('#auth-form [type="submit"]')
     expect(page.locator("#pager")).to_contain_text("86 行")
     page.click('[title="下一页"]')
     expect(page.locator("#pager")).to_contain_text("2 / 5")
@@ -93,9 +134,9 @@ def check(page, folder, url):
     page.select_option("#engine", "MongoDB")
     expect(page.locator("#auth-source")).to_be_visible()
     expect(page.locator("[name=port]")).to_have_value("27017")
-    page.fill("[name=password]", "form-reset-check")
+    page.fill("#modal [name=password]", "form-reset-check")
     page.select_option("#engine", "Oracle")
-    expect(page.locator("[name=password]")).to_have_value("")
+    expect(page.locator("#modal [name=password]")).to_have_value("")
     expect(page.locator("#auth-source")).not_to_be_visible()
     expect(page.locator("#db-label")).to_have_text("服务名")
     expect(page.locator("#driver-note")).to_contain_text("Instant Client")
@@ -167,14 +208,17 @@ def check(page, folder, url):
     page.click('#tree [title="customers"]')
     expect(page.locator("#grid")).to_contain_text("陈思远")
     expect(page.locator("aside")).not_to_be_visible()
+    check_member_access(page)
     assert not errors, errors
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "FERRUMDB_DATA_DIR": folder, "FERRUMDB_PORT": "0"}
+        env.pop("FERRUMDB_ADMIN_PASSWORD", None)
         server = subprocess.Popen(
             ["target/debug/ferrumdb"],
-            env={**os.environ, "FERRUMDB_DATA_DIR": folder, "FERRUMDB_PORT": "0"},
+            env=env,
             stdout=subprocess.PIPE,
             text=True,
         )

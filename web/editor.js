@@ -42,7 +42,8 @@ export function openDocument(tab, changed) {
 }
 
 export function clearDocument() {
-  editor.setState(EditorState.create());
+  // A pending completion timer can still read its state field after revocation.
+  editor.setState(EditorState.create({ extensions: [basicSetup] }));
   $('position').textContent = '';
 }
 

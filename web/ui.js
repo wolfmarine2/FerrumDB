@@ -1,5 +1,10 @@
 import {
   createElement,
+  Users,
+  UserRound,
+  ShieldCheck,
+  Pencil,
+  LogOut,
   Unplug,
   FilePlus2,
   History,
@@ -56,6 +61,11 @@ import {
 } from 'lucide';
 
 const icons = {
+  Users,
+  UserRound,
+  ShieldCheck,
+  Pencil,
+  LogOut,
   Unplug,
   FilePlus2,
   History,
@@ -145,13 +155,42 @@ export function read(key, fallback) {
 export function store(key, data) {
   try {
     localStorage.setItem('ferrum.' + key, JSON.stringify(data));
+    return true;
   } catch {
     toast('浏览器存储不可用，设置仅在本次会话生效');
   }
 }
 
+// Keep a login scoped to this browser tab, including reloads.
+let token;
+try {
+  token = sessionStorage.getItem('ferrum.session');
+} catch {
+  // Private browsing may block storage. An in-memory session still works.
+}
+export const signedIn = () => !!token;
+
+export function setSession(value) {
+  token = value;
+  try {
+    if (value) sessionStorage.setItem('ferrum.session', value);
+    else sessionStorage.removeItem('ferrum.session');
+  } catch {
+    if (value) toast('无法保存会话，刷新后需重新登录');
+  }
+}
+
+export function endSession() {
+  setSession(null);
+  $('modal').close();
+  document.body.hidden = true;
+  // Destroy editor, result and navigation state before accepting a new login.
+  location.reload();
+}
+
 export async function api(route, data) {
   const headers = { 'X-FerrumDB': '1' };
+  if (token) headers.Authorization = 'Bearer ' + token;
   const options = { headers };
   if (data !== undefined) {
     options.method = 'POST';
@@ -162,6 +201,9 @@ export async function api(route, data) {
     }
   }
   const response = await fetch('/api/' + route, options);
+  if (response.status === 401 && headers.Authorization && token) endSession();
+  if (response.status === 403 && data?.name && token)
+    window.dispatchEvent(new Event('ferrum:access-denied'));
   if (response.status === 413) throw Error('请求超出大小限制');
   const result = await response.json().catch(() => {
     throw Error('请求失败 (HTTP ' + response.status + ')');

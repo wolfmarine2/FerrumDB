@@ -1,4 +1,6 @@
-import { $, icon, esc, read, store, toast, dialog, form, api } from './ui.js';
+import { $, icon, esc, read, store, toast, dialog, form, api, signedIn } from './ui.js';
+import { authenticate } from './auth.js';
+import { openAdmin } from './admin.js';
 import { editor, selection, openDocument, clearDocument, configure, formatDocument } from './editor.js';
 import { showResults, onEdit } from './results.js';
 import { isCommand } from './dialects.js';
@@ -14,14 +16,17 @@ JOIN customers AS c ON o.customer_id = c.id
 ORDER BY o.created_at DESC
 LIMIT 100;`;
 
-const saved = read('saved', [
+const examples = [
   { title: '每日销售汇总', name: demo, sql: 'SELECT * FROM daily_sales\nORDER BY day DESC;' },
   {
     title: '客户消费排行',
     name: demo,
     sql: 'SELECT name, city, completed_orders, total_spent\nFROM customer_summary\nORDER BY total_spent DESC\nLIMIT 10;',
   },
-]);
+];
+let user;
+let saved = [];
+let savedKey;
 const history = [];
 const tabs = [];
 const main = document.querySelector('main');
@@ -30,6 +35,9 @@ const prefs = read('prefs', { font: 14, limit: 500, history: true });
 const panes = $('panes');
 let active;
 let counter = 0;
+
+$('admin').onclick = () => openAdmin();
+$('empty-refresh').onclick = () => $('refresh').click();
 
 function setTheme(dark) {
   document.documentElement.classList.toggle('dark', dark);
@@ -84,7 +92,7 @@ function metadata() {
   const error = nav.loadError(name);
   const status = !driver ? '未连接' : error ? '元数据加载失败' : '已连接';
   $('status').innerHTML =
-    `<span class="dot${error || !driver ? ' offline' : ''}"></span>${status} · ${esc(name ?? '')}`;
+    `<span class="dot${error || !driver ? ' offline' : ''}"></span>${status}${name ? ' · ' + esc(name) : ''}`;
   $('driver').textContent = driver || '';
   if (!active) return;
   const dialect = nav.profile(active.name)?.dialect;
@@ -192,6 +200,7 @@ function activate(tab) {
 }
 
 function open(name, title, sql = '', preview) {
+  if (!nav.driver(name)) return toast('此连接不可用，请刷新数据库导航');
   if (preview !== undefined) {
     const existing = tabs.find(
       (t) =>
@@ -266,12 +275,11 @@ $('db').onchange = () => changeDb($('db').value);
 nav.setup({
   open,
   metadata,
+  isAdmin: () => user.admin,
+  connectionsChanged,
   switch: changeDb,
   canDisconnect(name) {
     return !tabs.some((tab) => tab.name === name && (busy(tab) || tab.tx.unresolved));
-  },
-  disconnected(name) {
-    if (!active || active.name === name) metadata();
   },
   insert(name, value) {
     if (!active) newTab(name);
@@ -279,6 +287,43 @@ nav.setup({
     editor.dispatch(editor.state.replaceSelection(value));
     editor.focus();
   },
+});
+
+function connectionsChanged() {
+  const available = !!nav.currentDb();
+  $('new').disabled = $('add').disabled = !available;
+  $('empty-new').hidden = !available;
+  $('empty-refresh').hidden = available;
+  $('empty-title').textContent = available ? '没有打开的查询' : '暂无可用连接';
+  $('empty-tip').textContent = available
+    ? '在数据库导航中选择对象预览数据，或打开收藏的查询。'
+    : '请联系管理员为账号或所在分组分配连接权限，授权后刷新连接。';
+  renderSaved();
+  if (!user.admin) {
+    // A grant may have been revoked while tabs, results or history were open.
+    for (const list of [tabs, history]) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (!nav.driver(list[i].name)) list.splice(i, 1);
+      }
+    }
+    if (active && !tabs.includes(active)) return activate(tabs[0]);
+    renderTabs();
+  }
+  metadata();
+}
+
+let refreshingAccess = false;
+window.addEventListener('ferrum:access-denied', async () => {
+  if (!user || user.admin || refreshingAccess) return;
+  refreshingAccess = true;
+  try {
+    await nav.refresh();
+    toast('连接权限已变更，已刷新数据库导航');
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    refreshingAccess = false;
+  }
 });
 
 async function run(text = selection(), keepPage = false) {
@@ -305,7 +350,7 @@ async function run(text = selection(), keepPage = false) {
     tab.log = true;
   } finally {
     tab.loading = false;
-    if (prefs.history) {
+    if (prefs.history && nav.driver(tab.name)) {
       history.unshift({
         name: tab.name,
         sql: text,
@@ -334,11 +379,12 @@ function openSaved(item) {
 }
 
 function renderSaved() {
-  $('saved-count').textContent = saved.length;
+  const visible = saved.map((s, i) => ({ s, i })).filter(({ s }) => nav.driver(s.name));
+  $('saved-count').textContent = visible.length;
   $('saved-list').innerHTML =
-    saved
+    visible
       .map(
-        (s, i) => `<div class="saved-item">
+        ({ s, i }) => `<div class="saved-item">
     <button class="grow" data-open="${i}" title="${esc(s.name)}">${icon('FileCode2')}<span class="ellip">${esc(s.title)}</span></button>
     <button class="icon" title="移除收藏" data-remove="${i}">${icon('Trash2')}</button></div>`,
       )
@@ -354,7 +400,7 @@ $('saved-list').onclick = (e) => {
     `<p>确定移除「${esc(saved[i].title)}」？</p>`,
     () => {
       saved.splice(i, 1);
-      store('saved', saved);
+      store(savedKey, saved);
       renderSaved();
       syncToolbar();
     },
@@ -376,7 +422,7 @@ $('save').onclick = () => {
       const idx = saved.findIndex((s) => s.name === item.name && s.title === title);
       if (idx >= 0) saved[idx] = item;
       else saved.unshift(item);
-      store('saved', saved);
+      store(savedKey, saved);
       Object.assign(active, { title, dirty: false });
       renderTabs();
       renderSaved();
@@ -419,7 +465,7 @@ $('help').onclick = () =>
   dialog(
     'FerrumDB · 使用帮助',
     `
-  <p><b>连接数据库</b></p><p>使用示例库 store_demo.db，或在「新建连接」里选择驱动。点击表、集合或键预览数据，展开表查看字段，点击右侧 ⋯ 查看定义或预览命令。</p>
+  <p><b>连接数据库</b></p><p>${user.admin ? '使用「新建连接」添加数据库，在「账号管理」中为账号或分组分配连接。' : '导航仅列出已授权的连接。如需更多连接，请联系管理员。'}点击表、集合或键预览数据，展开表查看字段，点击右侧 ⋯ 查看定义或预览命令。</p>
   <p><b>执行查询</b></p><p>Ctrl / ⌘ + Enter 运行选中内容或全文。每次执行一条语句或命令，默认自动提交。写入前请核对连接并备份重要数据。</p>
   <p><b>非 SQL 命令</b></p><p>Redis 支持字符串数组，例如 <code>["GET","my key"]</code>。MongoDB 输入 JSON 文档，例如 <code>{"find":"users","limit":10}</code>。</p>
   <p><b>手动事务</b></p><p>支持事务的驱动提供「开始事务」按钮，仅当前标签页参与。每次运行一条 SELECT、INSERT、UPDATE 或 DELETE，完成后提交或回滚。执行出错或空闲 120 秒会回滚。非事务表的写入无法回滚。其他标签页、导航预览使用独立连接。</p>
@@ -475,16 +521,27 @@ document.addEventListener('keydown', (e) => {
     $('format').click();
   }
 });
+const hasPending = () => tabs.some((t) => t.dirty || busy(t) || t.tx.unresolved);
 window.addEventListener('beforeunload', (e) => {
-  if (tabs.some((t) => t.dirty || busy(t) || t.tx.unresolved)) {
+  if (signedIn() && hasPending()) {
     e.preventDefault();
     e.returnValue = true;
   }
 });
 
 async function start() {
-  renderSaved();
+  user = await authenticate(hasPending);
+  savedKey = 'saved.' + user.id;
+  saved = read(savedKey, null);
+  if (!saved) {
+    // Only the built-in administrator inherits pre-authentication favorites.
+    const previous = user.admin ? read('saved', null) : null;
+    saved = previous ?? examples;
+    if (previous && store(savedKey, saved)) localStorage.removeItem('ferrum.saved');
+  }
   await nav.refresh();
+  if (!nav.currentDb()) return activate(null);
+  if (!nav.driver(demo)) return newTab();
   open(demo, '订单明细', orderQuery);
   active.object = 'orders';
   nav.selectDb(demo, 'orders');

@@ -18,7 +18,7 @@
 
 `Transaction::execute` 始终复用同一个底层会话。`finish(self: Box<Self>, commit)` 消费会话，提交或回滚后无法复用。会话被丢弃时必须释放连接并放弃尚未提交的事务，驱动内部禁止自动重连后继续同一笔写入。
 
-[事务注册表](../src/transactions.rs) 使用 UUID 标识会话并绑定连接名。每个会话只允许一个工作线程操作。运行查询时不持有全局目录锁，忙碌中的会话不参与空闲淘汰。当前上限为 16 个会话，空闲超过 120 秒关闭。请求层另有 6 个并发工作槽。
+[事务注册表](../src/transactions.rs) 使用 UUID 标识事务并绑定登录会话和连接名。每个会话只允许一个工作线程操作。运行查询时不持有全局目录锁，忙碌中的会话不参与空闲淘汰。当前上限为 16 个会话，空闲超过 120 秒关闭。请求层另有 6 个并发工作槽。
 
 ## 新增数据库
 
@@ -31,12 +31,19 @@
 
 ## 本机 HTTP 接口
 
-请求需带 `X-FerrumDB: 1`，Host 使用本机服务地址，浏览器 Origin 必须同源。除导入文件外，POST 使用 `application/json`。连接清单只返回连接名和数据库类型。
+请求需带 `X-FerrumDB: 1`，Host 使用本机服务地址，浏览器 Origin 必须同源。除导入文件外，POST 使用 `application/json`。除会话状态、首次设置和登录外，接口还需 `Authorization: Bearer <token>`。未登录或令牌失效返回 401，权限不足返回 403。服务器按当前账号和分组授权过滤连接清单，并在元数据、执行、事务和单元格编辑接口重新检查权限。连接清单只返回连接名和数据库类型。
 
 | 方法及路径 | 请求或用途 |
 | --- | --- |
+| `GET /api/session` | 返回 `setup` 和 `user`，未登录时 `user` 为 null |
+| `POST /api/setup` | 首次设置 `admin` 密码，传 `password`。成功返回 `token` 与 `user`，仅可设置一次 |
+| `POST /api/login` | 传 `username`、`password`，成功返回 `token` 与 `user` |
+| `POST /api/logout` | 注销当前令牌，释放所属事务 |
+| `POST /api/password` | 传 `current` 和新密码 `password`，成功后需重新登录 |
+| `GET /api/admin` | 管理员读取账号、分组与连接，账号的 `connections` 为直接授权，`effective` 为最终权限 |
+| `POST /api/admin` | 管理员按 `action` 编辑账号和分组，成功后返回最新管理数据 |
 | `GET /api/drivers` | 驱动清单、方言和功能标记 |
-| `GET /api/connections` | 已注册连接及本地 SQLite 文件 |
+| `GET /api/connections` | 当前账号可用的远程连接和本地 SQLite 文件 |
 | `POST /api/connect` | `name`、`driver`，远程另传 `host`、`port`、`database`、`user`、`password`、`tls`，MongoDB 可传 `auth_source` |
 | `POST /api/import?name=shop.db` | 请求体为 SQLite 文件字节，最大 32 MiB |
 | `POST /api/schema` | `{"name":"store_demo.db"}` |
@@ -45,26 +52,45 @@
 | `POST /api/cell` | `name` 与 `edit`，限自动提交模式 |
 | `POST /api/disconnect` | 传 `name`，有未结束事务时拒绝断开 |
 
-下面的 Python 示例读取示例库，在事务中查询订单，最后回滚。可在项目根目录执行 `make run` 后另开终端运行。
+只有管理员可调用 `connect`、`import` 和 `disconnect`。账号管理的请求体示例如下，`groups` 使用分组 ID，`connections` 使用连接名称。更新时需提交完整的选择列表，传入空数组将清空对应授权。更新账号时省略 `password` 以保留原密码。
+
+```json
+{"action":"create_group","name":"运营组","connections":["store_demo.db"]}
+```
+
+```json
+{"action":"update_user","id":3,"groups":[2],"connections":[]}
+```
+
+其他操作有 `create_user`（账号 `username`、初始密码 `password`，可选 `groups`、`connections`）、`update_group`（`id`、`name`、`connections`）、`delete_user` 和 `delete_group`（均需要 `id`）。
+
+下面的 Python 示例使用已有账号登录，在事务中查询示例库订单，最后回滚并退出。运行 `make run`，在浏览器中完成管理员初始化后，另开终端运行示例。
 
 ```python
 import json
+from getpass import getpass
 from urllib.request import Request, urlopen
+
+headers = {"X-FerrumDB": "1", "Content-Type": "application/json"}
 
 def post(route, **data):
     request = Request(
         "http://127.0.0.1:8978/api/" + route,
-        data=json.dumps({"name": "store_demo.db", **data}).encode(),
-        headers={"X-FerrumDB": "1", "Content-Type": "application/json"},
+        data=json.dumps(data).encode(),
+        headers=headers,
     )
     with urlopen(request, timeout=30) as reply:
         return json.load(reply)
 
-handle = post("transaction", action="begin")["id"]
+login = post("login", username="admin", password=getpass("管理员密码 "))
+headers["Authorization"] = "Bearer " + login["token"]
+name = "store_demo.db"
 try:
-    print(post("query", transaction=handle, sql="SELECT count(*) FROM orders", limit=1))
+    handle = post("transaction", name=name, action="begin")["id"]
+    print(post("query", name=name, transaction=handle, sql="SELECT count(*) FROM orders", limit=1))
+    post("transaction", name=name, action="rollback", id=handle)
 finally:
-    post("transaction", action="rollback", id=handle)
+    post("logout")
 ```
 
 事务编号必须作为字符串传递。省略 `transaction` 表示自动提交，拼错字段或传入 `null` 会被拒绝。已失效的事务返回 HTTP 409 并设置 `transaction_closed`。执行异常后可能已回滚，提交请求中断时结果可能未知，应先检查实际数据。连接名不匹配或会话忙时保留原事务。
@@ -94,10 +120,10 @@ finally:
 | `cargo test --locked mongo_roundtrip -- --ignored` | `TEST_MONGO_PORT` 指向隔离的本机免认证 MongoDB 实例 |
 | `cargo test --locked mssql_roundtrip -- --ignored` | 设置 `TEST_MSSQL_HOST`、`TEST_MSSQL_USER`、`TEST_MSSQL_PASSWORD`、`TEST_MSSQL_DATABASE`，可选 `TEST_MSSQL_PORT` 和 `TEST_MSSQL_TLS` |
 
-`tests/live.py` 通过标准输入接收 JSON 数组，每项为省略 `name` 的连接请求。它会启动临时 FerrumDB 服务，逐个验证连接、元数据及读写，并按能力检查手动事务、自动提交隔离、旧值冲突和结果截断。测试结束后清理创建的表、集合或键。以下命令假设本机有专用 Redis 测试实例。
+`tests/live.py` 通过标准输入接收 JSON 数组，每项为省略 `name` 的连接请求。它会启动临时 FerrumDB 服务，由管理员建立连接并授权，再由普通账号验证元数据和读写权限。每次重建同名连接时，脚本会检查旧授权是否失效，并按驱动能力检查手动事务、自动提交隔离、旧值冲突和结果截断。测试结束后清理创建的表、集合或键。以下命令假设本机有专用 Redis 测试实例。
 
 ```sh
 printf '%s\n' '[{"driver":"Redis","host":"127.0.0.1","port":6379,"database":"0","tls":false}]' | python3 tests/live.py
 ```
 
-该脚本已用于 MySQL、MariaDB、TiDB、Redis、MongoDB 和 ClickHouse。请通过标准输入传递临时凭据，避免将密码写入命令历史或提交到仓库。
+该脚本已用于 PostgreSQL、MySQL、MariaDB、TiDB、Redis、MongoDB 和 ClickHouse。请通过标准输入传递临时凭据，避免将密码写入命令历史或提交到仓库。

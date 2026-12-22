@@ -1,4 +1,5 @@
 use crate::{
+    auth::Auth,
     drivers::{DatabaseDriver, Engine, Remote, sqlite},
     transactions::Transactions,
 };
@@ -10,6 +11,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, RwLock},
 };
+use uuid::Uuid;
 
 pub const DEMO: &str = "store_demo.db";
 
@@ -19,11 +21,14 @@ pub struct Catalog {
     // Remote credentials are scoped to this server process.
     remote: Arc<RwLock<BTreeMap<String, Database>>>,
     pub transactions: Transactions,
+    pub auth: Auth,
 }
 
 #[derive(Serialize)]
 pub struct Connection {
-    name: String,
+    pub name: String,
+    #[serde(skip)]
+    pub key: String,
     driver: Engine,
 }
 
@@ -47,6 +52,7 @@ pub struct Connect {
 
 #[derive(Clone)]
 pub struct Database {
+    pub key: String,
     pub engine: Engine,
     pub driver: Arc<dyn DatabaseDriver>,
 }
@@ -71,12 +77,15 @@ fn sqlite_name(name: &str) -> bool {
 }
 
 impl Catalog {
-    pub fn new(dir: PathBuf) -> Result<Self, String> {
+    pub fn new(dir: PathBuf, initial_password: Option<&str>) -> Result<Self, String> {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let transactions = Transactions::default();
+        let auth = Auth::open(&dir, initial_password, transactions.clone())?;
         let catalog = Self {
+            auth,
             dir,
             remote: Default::default(),
-            transactions: Default::default(),
+            transactions,
         };
         if !catalog
             .dir
@@ -98,6 +107,7 @@ impl Catalog {
             };
             if sqlite_name(&name) && entry.file_type().is_ok_and(|t| t.is_file()) {
                 result.push(Connection {
+                    key: name.clone(),
                     name,
                     driver: Engine::SQLite,
                 });
@@ -106,6 +116,7 @@ impl Catalog {
         result.sort_by(|a, b| (a.name != DEMO, &a.name).cmp(&(b.name != DEMO, &b.name)));
         for (name, db) in self.remote.read().unwrap().iter() {
             result.push(Connection {
+                key: db.key.clone(),
                 name: name.clone(),
                 driver: db.engine,
             });
@@ -118,6 +129,7 @@ impl Catalog {
             let path = self.dir.join(name);
             if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
                 return Ok(Database {
+                    key: name.to_owned(),
                     engine: Engine::SQLite,
                     driver: Arc::new(sqlite::Sqlite(path)),
                 });
@@ -161,7 +173,10 @@ impl Catalog {
             auth_source,
             tls: tls.unwrap_or(true),
         };
+        // A reused display name must not inherit the previous server's grants.
+        let key = format!("remote:{}", Uuid::new_v4());
         let db = Database {
+            key: key.clone(),
             engine: driver,
             driver: remote.open()?,
         };
@@ -170,11 +185,10 @@ impl Catalog {
             return Err("该连接名已存在".into());
         }
         profiles.insert(name.clone(), db);
-        Ok(Connection { name, driver })
+        Ok(Connection { name, driver, key })
     }
 
-    pub fn begin(&self, name: &str) -> Result<String, String> {
-        let db = self.resolve(name)?;
+    pub fn begin(&self, owner: Uuid, name: &str, db: &Database) -> Result<String, String> {
         let session = db.driver.begin()?;
         // A concurrent disconnect/reconnect must not rebind an old session.
         let profiles = self.remote.read().unwrap();
@@ -185,7 +199,7 @@ impl Catalog {
         {
             return Err("连接已变化，请重新开始事务".into());
         }
-        self.transactions.register(name, db.engine, session)
+        self.auth.register_transaction(owner, name, db, session)
     }
 
     pub fn disconnect(&self, name: &str) -> Result<(), String> {
@@ -226,6 +240,7 @@ impl Catalog {
                 _ => e.error.to_string(),
             })?;
         Ok(Connection {
+            key: name.to_owned(),
             name: name.to_owned(),
             driver: Engine::SQLite,
         })

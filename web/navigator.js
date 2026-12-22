@@ -41,6 +41,7 @@ export async function refresh() {
   errors.clear();
   $('db').innerHTML = list.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
   if (activeDb) $('db').value = activeDb;
+  callbacks.connectionsChanged();
   render();
   await Promise.all(
     list.filter((c) => expanded.has(c.name) || c.name === activeDb).map((c) => load(c.name)),
@@ -78,6 +79,7 @@ async function readSchema(name) {
 }
 
 export async function load(name, force = false) {
+  if (!driver(name)) return;
   if (pending.has(name) && !force) return;
   if (cache.has(name) && !force) return;
   errors.delete(name);
@@ -172,7 +174,7 @@ function render() {
     row(0, name, 'Database', '', name, open, {
       type: driver,
       click: () => callbacks.switch(name),
-      more: dialect !== 'sqlite' ? () => disconnect(name) : null,
+      more: callbacks.isAdmin() && dialect !== 'sqlite' ? () => disconnect(name) : null,
       moreTitle: '断开连接',
     });
     if (!open) continue;
@@ -220,7 +222,9 @@ function render() {
       }
     }
   }
-  tree.innerHTML = html.join('') || '<div class="empty">没有匹配的对象</div>';
+  tree.innerHTML =
+    html.join('') ||
+    `<div class="empty">${connections.length ? '没有匹配的对象' : '暂无可用连接'}</div>`;
   tree.onclick = (e) => {
     const btn = e.target.closest('button');
     if (btn?.dataset.id) actions[btn.dataset.id]();
@@ -239,7 +243,6 @@ $('collapse').onclick = () => {
 $('refresh').onclick = async () => {
   try {
     await refresh();
-    callbacks.metadata();
     toast('已刷新数据库导航');
   } catch (err) {
     toast(err.message);
@@ -255,13 +258,13 @@ function disconnect(name) {
       if (!callbacks.canDisconnect(name)) throw Error('请先结束事务并等待查询完成');
       await api('disconnect', { name });
       await refresh();
-      callbacks.disconnected(name);
     },
     '断开',
   );
 }
 
 $('connect').onclick = () => {
+  if (!callbacks.isAdmin()) return;
   if (!drivers.size) return toast('正在读取驱动列表');
   const el = form(
     '新建连接',

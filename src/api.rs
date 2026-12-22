@@ -1,13 +1,14 @@
 use crate::{
-    catalog::{Catalog, Connect},
+    auth::{Change, Principal},
+    catalog::{Catalog, Connect, Database},
     drivers::{Edit, PROFILES},
     transactions::TxError,
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Query, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 #[derive(Clone)]
 struct App {
@@ -23,7 +25,122 @@ struct App {
     workers: Arc<Semaphore>,
 }
 
-type Reply = Result<Json<Value>, (StatusCode, Json<Value>)>;
+type Failure = (StatusCode, Json<Value>);
+type Reply = Result<Json<Value>, Failure>;
+
+fn forbidden() -> Failure {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error":"无权使用该连接或执行此操作"})),
+    )
+}
+
+fn token(headers: &HeaderMap) -> Option<Uuid> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")?
+        .parse()
+        .ok()
+}
+
+async fn authenticate(State(app): State<App>, mut req: Request, next: Next) -> Response {
+    let Some(user) = token(req.headers()).and_then(|t| app.catalog.auth.identity(t)) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error":"请先登录或重新登录"})),
+        )
+            .into_response();
+    };
+    req.extensions_mut().insert(user);
+    next.run(req).await
+}
+
+async fn admin_only(Extension(user): Extension<Principal>, req: Request, next: Next) -> Response {
+    if !user.admin {
+        return forbidden().into_response();
+    }
+    next.run(req).await
+}
+
+fn database(catalog: &Catalog, user: &Principal, name: &str) -> Result<Database, Failure> {
+    // Resolve once. A concurrent disconnect cannot substitute another server
+    // between checking the grant and using the driver.
+    let db = catalog
+        .resolve(name)
+        .map_err(|e| if user.admin { error(e) } else { forbidden() })?;
+    if !catalog.auth.allowed(user.token, &db.key) {
+        return Err(forbidden());
+    }
+    Ok(db)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Setup {
+    password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    username: String,
+    password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Password {
+    current: String,
+    password: String,
+}
+
+async fn session(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
+    Json(app.catalog.auth.status(token(&headers)))
+}
+async fn setup(State(app): State<App>, Json(body): Json<Setup>) -> Reply {
+    app.work(move |c| c.auth.setup(&body.password)).await
+}
+async fn login(State(app): State<App>, Json(body): Json<Login>) -> Reply {
+    app.request(move |c| {
+        c.auth
+            .login(&body.username, &body.password)
+            .map_err(|message| (StatusCode::UNAUTHORIZED, Json(json!({"error":message}))))
+    })
+    .await
+}
+async fn logout(State(app): State<App>, Extension(user): Extension<Principal>) -> Reply {
+    app.work(move |c| {
+        c.auth.logout(user.token);
+        Ok(())
+    })
+    .await
+}
+async fn password(
+    State(app): State<App>,
+    Extension(user): Extension<Principal>,
+    Json(body): Json<Password>,
+) -> Reply {
+    app.work(move |c| {
+        c.auth
+            .change_password(user.token, &body.current, &body.password)
+    })
+    .await
+}
+async fn directory(State(app): State<App>) -> Reply {
+    app.work(|c| Ok(c.auth.snapshot(&c.list()?))).await
+}
+async fn manage(
+    State(app): State<App>,
+    Extension(user): Extension<Principal>,
+    Json(change): Json<Change>,
+) -> Reply {
+    app.work(move |c| c.auth.manage(user.token, change, &c.list()?))
+        .await
+}
+async fn connections(State(app): State<App>, Extension(user): Extension<Principal>) -> Reply {
+    app.work(move |c| Ok(c.auth.visible(user.token, c.list()?)))
+        .await
+}
 
 fn error(message: String) -> (StatusCode, Json<Value>) {
     (StatusCode::BAD_REQUEST, Json(json!({"error":message})))
@@ -85,6 +202,7 @@ fn tx_error(e: TxError) -> (StatusCode, Json<Value>) {
             Json(json!({"error":message,"transaction_closed":true})),
         ),
         TxError::Busy => error("此事务正在执行其他请求".into()),
+        TxError::WrongOwner => forbidden(),
         TxError::WrongConnection => error("事务与当前连接不匹配".into()),
     }
 }
@@ -97,14 +215,28 @@ enum Operation {
     Rollback { name: String, id: String },
 }
 
-async fn transaction(State(app): State<App>, Json(op): Json<Operation>) -> Reply {
+async fn transaction(
+    State(app): State<App>,
+    Extension(user): Extension<Principal>,
+    Json(op): Json<Operation>,
+) -> Reply {
     app.request(move |catalog| {
+        let name = match &op {
+            Operation::Begin { name }
+            | Operation::Commit { name, .. }
+            | Operation::Rollback { name, .. } => name,
+        };
+        let db = database(&catalog, &user, name)?;
         match op {
             Operation::Begin { name } => {
-                return Ok(json!({"id":catalog.begin(&name).map_err(error)?}));
+                return Ok(json!({"id":catalog.begin(user.token,&name,&db).map_err(error)?}));
             }
-            Operation::Commit { name, id } => catalog.transactions.finish(&name, &id, true),
-            Operation::Rollback { name, id } => catalog.transactions.finish(&name, &id, false),
+            Operation::Commit { name, id } => {
+                catalog.transactions.finish(user.token, &name, &id, true)
+            }
+            Operation::Rollback { name, id } => {
+                catalog.transactions.finish(user.token, &name, &id, false)
+            }
         }
         .map_err(tx_error)?;
         Ok(json!({"transaction_closed":true}))
@@ -112,7 +244,11 @@ async fn transaction(State(app): State<App>, Json(op): Json<Operation>) -> Reply
     .await
 }
 
-async fn query(State(app): State<App>, Json(stmt): Json<Statement>) -> Reply {
+async fn query(
+    State(app): State<App>,
+    Extension(user): Extension<Principal>,
+    Json(stmt): Json<Statement>,
+) -> Reply {
     app.request(move |catalog| {
         if stmt.sql.trim().is_empty()
             || stmt.sql.contains('\0')
@@ -121,14 +257,14 @@ async fn query(State(app): State<App>, Json(stmt): Json<Statement>) -> Reply {
             return Err(error("请输入有效的查询并将返回行数设为 1 至 5000".into()));
         }
 
+        let db = database(&catalog, &user, &stmt.name)?;
         let start = Instant::now();
         let response = if let Some(id) = stmt.transaction {
             catalog
                 .transactions
-                .execute(&stmt.name, &id, &stmt.sql, stmt.limit)
+                .execute(user.token, &stmt.name, &id, &stmt.sql, stmt.limit)
                 .map_err(tx_error)?
         } else {
-            let db = catalog.resolve(&stmt.name).map_err(error)?;
             db.driver.execute(&stmt.sql, stmt.limit).map_err(error)?
         };
         let mut result = json!(response);
@@ -138,9 +274,18 @@ async fn query(State(app): State<App>, Json(stmt): Json<Statement>) -> Reply {
     .await
 }
 
-async fn schema(State(app): State<App>, Json(target): Json<Target>) -> Reply {
-    app.work(move |catalog| catalog.resolve(&target.name)?.driver.schema())
-        .await
+async fn schema(
+    State(app): State<App>,
+    Extension(user): Extension<Principal>,
+    Json(target): Json<Target>,
+) -> Reply {
+    app.request(move |catalog| {
+        database(&catalog, &user, &target.name)?
+            .driver
+            .schema()
+            .map_err(error)
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -150,13 +295,17 @@ struct CellRequest {
     edit: Edit,
 }
 
-async fn edit_cell(State(app): State<App>, Json(request): Json<CellRequest>) -> Reply {
-    app.work(move |catalog| {
-        let db = catalog.resolve(&request.name)?;
+async fn edit_cell(
+    State(app): State<App>,
+    Extension(user): Extension<Principal>,
+    Json(request): Json<CellRequest>,
+) -> Reply {
+    app.request(move |catalog| {
+        let db = database(&catalog, &user, &request.name)?;
         if !db.engine.profile().edit {
-            return Err("此连接不支持单元格编辑".into());
+            return Err(error("此连接不支持单元格编辑".into()));
         }
-        db.driver.update_cell(request.edit)
+        db.driver.update_cell(request.edit).map_err(error)
     })
     .await
 }
@@ -198,26 +347,37 @@ async fn guard(req: Request, next: Next) -> Response {
 }
 
 pub fn app(dir: PathBuf) -> Result<Router, String> {
+    app_with_admin(dir, None)
+}
+
+pub fn app_with_admin(dir: PathBuf, initial_password: Option<&str>) -> Result<Router, String> {
     let state = App {
-        catalog: Catalog::new(dir)?,
+        catalog: Catalog::new(dir, initial_password)?,
         workers: Arc::new(Semaphore::new(6)),
     };
-    Ok(Router::new()
-        .route(
-            "/api/connections",
-            get(|State(app): State<App>| app.work(|c| c.list())),
-        )
-        .route("/api/drivers", get(async || Json(PROFILES)))
-        .route("/api/transaction", post(transaction))
-        .route("/api/schema", post(schema))
+    let admin = Router::new()
+        .route("/api/admin", get(directory).post(manage))
         .route("/api/connect", post(connect))
         .route("/api/disconnect", post(disconnect))
-        .route("/api/query", post(query))
-        .route("/api/cell", post(edit_cell))
         .route(
             "/api/import",
             post(import).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
+        .route_layer(middleware::from_fn(admin_only));
+    let protected = admin
+        .route("/api/connections", get(connections))
+        .route("/api/drivers", get(async || Json(PROFILES)))
+        .route("/api/transaction", post(transaction))
+        .route("/api/schema", post(schema))
+        .route("/api/query", post(query))
+        .route("/api/cell", post(edit_cell))
+        .route("/api/logout", post(logout))
+        .route("/api/password", post(password))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+    Ok(protected
+        .route("/api/session", get(session))
+        .route("/api/setup", post(setup))
+        .route("/api/login", post(login))
         .layer(middleware::from_fn(guard))
         .with_state(state))
 }

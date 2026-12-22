@@ -2,10 +2,11 @@
 use serde::{Deserialize, Serialize};
 
 mod api;
+mod auth;
 mod catalog;
 pub mod drivers;
 mod transactions;
-pub use api::app;
+pub use api::{app, app_with_admin};
 
 #[derive(Debug, Serialize)]
 pub struct QueryResult {

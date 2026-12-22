@@ -1,12 +1,13 @@
 [package]
 name = "ferrumdb"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.90"
 description = "A local-first database workbench for SQL, Redis and MongoDB"
 repository = "https://github.com/wolfmarine2/FerrumDB"
 
 [dependencies]
+argon2 = "0.5.3"
 axum = "0.8"
 dameng = "0.1.0"
 dameng-types = "0.1.0"
@@ -16,6 +17,7 @@ mysql = { version = "26", default-features = false, features = ["minimal-rust", 
 native-tls = "0.2"
 oracle = "0.6"
 postgres-native-tls = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
 redis = { version = "0.32", features = ["tls-native-tls"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 rusqlite = { version = "0.37", features = ["bundled", "hooks", "limits"] }

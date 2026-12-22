@@ -14,7 +14,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = env::var_os("FERRUMDB_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data"));
-    let app = ferrumdb::app(dir)?
+    let initial = env::var_os("FERRUMDB_ADMIN_PASSWORD")
+        .map(|v| v.into_string().map_err(|_| "管理员密码必须为 UTF-8"))
+        .transpose()?;
+    let app = ferrumdb::app_with_admin(dir, initial.as_deref())?
         .route(
             "/",
             get(async || {
@@ -39,6 +42,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
                     include_str!("../web/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/admin.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../web/admin.css"),
                 )
             }),
         )

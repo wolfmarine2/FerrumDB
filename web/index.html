@@ -6,13 +6,41 @@
     <title>FerrumDB · 数据库工作台</title>
     <link rel="icon" href="/logo.svg" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/admin.css" />
     <script src="/app.js" defer></script>
   </head>
   <body>
-    <header>
-      <div class="brand"><img src="/logo.svg" alt="" />FerrumDB</div>
+    <section id="auth-view" aria-labelledby="auth-title" hidden>
+      <form id="auth-form" method="post">
+        <div class="brand"><img src="/logo.svg" alt="" />FerrumDB</div>
+        <h1 id="auth-title">登录工作台</h1>
+        <p id="auth-help">使用管理员分配的账号访问数据库连接。</p>
+        <label class="field"
+          >账号
+          <input
+            name="username"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <label class="field"
+          >密码
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <label class="field" id="auth-confirm" hidden
+          >确认密码
+          <input name="confirm" type="password" autocomplete="new-password" required disabled />
+        </label>
+        <div id="auth-error" class="error" role="alert"></div>
+        <button type="submit" class="primary">登录</button>
+      </form>
+    </section>
+    <header hidden>
+      <div class="brand"><img src="/logo.svg" alt="" /><span>FerrumDB</span></div>
       <i class="divider"></i>
-      <button id="connect" data-icon="Unplug" title="新建连接"><span>新建连接</span></button>
+      <button id="connect" data-icon="Unplug" title="新建连接" hidden><span>新建连接</span></button>
       <button id="new" data-icon="FilePlus2" title="新建查询"><span>新建查询</span></button>
       <button id="history" data-icon="History" title="查询历史"><span>查询历史</span></button>
       <div class="grow"></div>
@@ -20,8 +48,14 @@
       <button id="help" class="icon" title="使用帮助" data-icon="CircleHelp"></button>
       <i class="divider"></i>
       <button id="settings" data-icon="Settings2" title="偏好设置"><span>设置</span></button>
+      <button id="admin" data-icon="Users" title="账号与分组管理" hidden><span>账号管理</span></button>
+      <i class="divider"></i>
+      <button id="password" data-icon="UserRound" title="修改密码">
+        <span class="ellip" id="username"></span>
+      </button>
+      <button id="logout" class="icon" data-icon="LogOut" title="退出登录"></button>
     </header>
-    <main>
+    <main hidden>
       <aside>
         <div class="panel-title">
           <strong>数据库导航</strong>
@@ -52,9 +86,10 @@
         </div>
         <div id="empty-workspace" class="grow" hidden>
           <span data-icon="FileCode2" aria-hidden="true"></span>
-          <h2>没有打开的查询</h2>
-          <p>在数据库导航中选择对象预览数据，或打开收藏的查询。</p>
+          <h2 id="empty-title">没有打开的查询</h2>
+          <p id="empty-tip">在数据库导航中选择对象预览数据，或打开收藏的查询。</p>
           <button id="empty-new" class="primary" data-icon="Plus">新建查询</button>
+          <button id="empty-refresh" class="outline" data-icon="RefreshCw" hidden>刷新连接</button>
         </div>
         <div id="toolbar" hidden>
           <button
@@ -123,7 +158,7 @@
         </div>
       </section>
     </main>
-    <footer>
+    <footer hidden>
       <span id="status"></span><i class="divider"></i><span id="driver"></span>
       <div class="grow"></div>
       <div id="editor-status" hidden>

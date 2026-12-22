@@ -191,6 +191,62 @@ header {
   width: 31px;
   height: 32px;
 }
+#auth-view {
+  display: grid;
+  justify-items: center;
+  overflow: auto;
+  flex: 1;
+  padding: 24px 16px;
+  background:
+    radial-gradient(ellipse at 50% 0%, var(--active), transparent 65%),
+    linear-gradient(90deg, var(--thin) 1px, transparent 1px) center / 36px 36px,
+    linear-gradient(var(--thin) 1px, transparent 1px) center / 36px 36px,
+    var(--panel);
+}
+#auth-form {
+  width: min(100%, 402px);
+  margin: auto;
+  padding: 34px clamp(24px, 6vw, 38px) 38px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow:
+    0 20px 56px #142f6110,
+    0 4px 14px #142f6108;
+}
+#auth-title {
+  font-size: 22px;
+  margin: 24px 0 6px;
+}
+#auth-help {
+  margin: 0 0 24px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+#auth-form .field {
+  margin-bottom: 17px;
+}
+#auth-form input,
+#auth-form button {
+  font-size: 14px;
+  height: 40px;
+  border-radius: 7px;
+}
+#auth-form input:read-only {
+  color: var(--muted);
+  background: var(--panel);
+}
+#auth-error:not(:empty) {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+#auth-form button {
+  margin-top: 6px;
+  width: 100%;
+}
+#username {
+  max-width: 108px;
+}
 header .divider {
   height: 21px;
   margin: 0 10px;
@@ -861,6 +917,9 @@ footer {
 footer .divider {
   height: 12px;
 }
+footer:has(#driver:empty) #status + .divider {
+  display: none;
+}
 #editor-status {
   display: flex;
   align-items: center;
@@ -1030,6 +1089,14 @@ dialog td {
   display: block;
   padding-top: 5px;
 }
+@media (max-width: 1080px) {
+  header button span {
+    display: none;
+  }
+  header button {
+    padding-inline: 8px;
+  }
+}
 @media (max-width: 980px) {
   #format span,
   #save span,
@@ -1065,7 +1132,6 @@ dialog td {
     box-shadow: 20px 0 60px #09193c33;
   }
   #nav-resize,
-  header button span,
   header .divider,
   #pager .optional {
     display: none;
@@ -1100,6 +1166,9 @@ dialog td {
   }
 }
 @media (max-width: 570px) {
+  header .brand span {
+    display: none;
+  }
   #toolbar .divider,
   .result-bar .divider,
   #pager .divider,
@@ -1276,6 +1345,9 @@ footer .dot.offline {
   }
 }
 @media (max-width: 360px) {
+  header button {
+    padding-inline: 5px;
+  }
   #toolbar .combo.db {
     max-width: 26%;
   }
